@@ -1,0 +1,12 @@
+MiniLoop
+Copyright 2026 MiniLoop contributors
+
+This project is derived from MiniMind (https://github.com/jingyaogong/minimind),
+Copyright jingyaogong, licensed under the Apache License, Version 2.0.
+
+Changes from the original:
+- Renamed package, classes and identifiers (MiniMind -> MiniLoop).
+- Added Loop Transformer support (shared layer block executed num_loops times,
+  loop-step embedding, optional input re-injection, per-loop KV cache).
+- Added --num_loops / --loop_inject options to training, evaluation and serving scripts.
+- Added a Google Colab notebook.
