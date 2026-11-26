@@ -53,19 +53,19 @@ def train_epoch(epoch, loader, iters, teacher_model, lm_config_student, start_st
         for param_group in optimizer.param_groups:
             param_group['lr'] = lr
 
-        # 前向传播（学生模型）
+        # forward pass (student)
         with autocast_ctx:
             res = model(input_ids)
             student_logits = res.logits[..., :-1, :].contiguous()
 
-        # 教师模型前向传播（只在eval & no_grad）
+        # teacher forward pass (eval & no_grad only)
         if teacher_model is not None:
             with torch.no_grad():
                 teacher_logits = teacher_model(input_ids).logits[..., :-1, :].contiguous()
                 vocab_size_student = student_logits.size(-1)
                 teacher_logits = teacher_logits[..., :vocab_size_student]
 
-        # ========== 计算损失 ==========
+        # ========== loss ==========
         # 1) Ground-Truth CE Loss
         shift_labels = labels[..., 1:].contiguous()
         loss_mask_flat = loss_mask.view(-1)
@@ -89,7 +89,7 @@ def train_epoch(epoch, loader, iters, teacher_model, lm_config_student, start_st
         else:
             distill_loss = torch.tensor(0.0, device=args.device)
 
-        # 3) 总损失 = alpha * CE + (1-alpha) * Distill
+        # 3) total loss = alpha * CE + (1-alpha) * Distill
         loss = (alpha * ce_loss + (1 - alpha) * distill_loss) / args.accumulation_steps
 
         scaler.scale(loss).backward()
@@ -137,57 +137,57 @@ def train_epoch(epoch, loader, iters, teacher_model, lm_config_student, start_st
 
 
 if __name__ == "__main__":
-    # 模拟用moe模型蒸馏dense模型，也可以用更大teacher_hidden_size模型蒸馏更小student_hidden_size的
+    # example: distill a MoE teacher into a dense student; a larger teacher_hidden_size into a smaller student_hidden_size also works
     parser = argparse.ArgumentParser(description="MiniLoop Knowledge Distillation")
-    parser.add_argument("--save_dir", type=str, default="../out", help="模型保存目录")
-    parser.add_argument('--save_weight', default='full_dist', type=str, help="保存权重的前缀名")
-    parser.add_argument("--epochs", type=int, default=6, help="训练轮数")
+    parser.add_argument("--save_dir", type=str, default="../out", help="Output directory")
+    parser.add_argument('--save_weight', default='full_dist', type=str, help="Prefix of saved weights")
+    parser.add_argument("--epochs", type=int, default=6, help="Number of epochs")
     parser.add_argument("--batch_size", type=int, default=32, help="batch size")
-    parser.add_argument("--learning_rate", type=float, default=5e-6, help="初始学习率")
-    parser.add_argument("--warmup_ratio", type=float, default=0.0, help="线性warmup占总步数比例，0为关闭")
-    parser.add_argument("--device", type=str, default="cuda:0" if torch.cuda.is_available() else "cpu", help="训练设备")
-    parser.add_argument("--dtype", type=str, default="bfloat16", help="混合精度类型")
-    parser.add_argument("--num_workers", type=int, default=0 if os.name == 'nt' else 8, help="数据加载线程数")
-    parser.add_argument("--accumulation_steps", type=int, default=1, help="梯度累积步数")
-    parser.add_argument("--grad_clip", type=float, default=1.0, help="梯度裁剪阈值")
-    parser.add_argument("--log_interval", type=int, default=100, help="日志打印间隔")
-    parser.add_argument("--save_interval", type=int, default=100, help="模型保存间隔")
-    parser.add_argument("--max_seq_len", type=int, default=340, help="训练的最大截断长度（中文1token≈1.5~1.7字符）")
-    parser.add_argument("--data_path", type=str, default="../dataset/sft_t2t_mini.jsonl", help="训练数据路径")
-    parser.add_argument('--student_hidden_size', default=768, type=int, help="学生模型隐藏层维度")
-    parser.add_argument('--student_num_layers', default=8, type=int, help="学生模型隐藏层数量")
-    parser.add_argument('--teacher_hidden_size', default=768, type=int, help="教师模型隐藏层维度")
-    parser.add_argument('--teacher_num_layers', default=8, type=int, help="教师模型隐藏层数量")
-    parser.add_argument('--student_use_moe', default=0, type=int, choices=[0, 1], help="学生模型是否使用MoE（0=否，1=是）")
-    parser.add_argument('--teacher_use_moe', default=1, type=int, choices=[0, 1], help="教师模型是否使用MoE（0=否，1=是）")
-    parser.add_argument('--from_student_weight', default='full_sft', type=str, help="学生模型基于哪个权重")
-    parser.add_argument('--from_teacher_weight', default='full_sft', type=str, help="教师模型基于哪个权重")
-    parser.add_argument('--from_resume', default=0, type=int, choices=[0, 1], help="是否自动检测&续训（0=否，1=是）")
-    parser.add_argument('--alpha', default=0.5, type=float, help="CE损失权重，总损失=alpha*CE+(1-alpha)*KL")
-    parser.add_argument('--temperature', default=1.5, type=float, help="蒸馏温度（推荐范围1.0-2.0）")
-    parser.add_argument("--use_wandb", action="store_true", help="是否使用wandb")
-    parser.add_argument("--wandb_project", type=str, default="MiniLoop-Distillation", help="wandb项目名")
-    parser.add_argument("--use_compile", default=0, type=int, choices=[0, 1], help="是否使用torch.compile加速（0=否，1=是）")
+    parser.add_argument("--learning_rate", type=float, default=5e-6, help="Initial learning rate")
+    parser.add_argument("--warmup_ratio", type=float, default=0.0, help="Linear warmup ratio of total steps (0 = off)")
+    parser.add_argument("--device", type=str, default="cuda:0" if torch.cuda.is_available() else "cpu", help="Training device")
+    parser.add_argument("--dtype", type=str, default="bfloat16", help="Mixed-precision dtype")
+    parser.add_argument("--num_workers", type=int, default=0 if os.name == 'nt' else 8, help="DataLoader workers")
+    parser.add_argument("--accumulation_steps", type=int, default=1, help="Gradient accumulation steps")
+    parser.add_argument("--grad_clip", type=float, default=1.0, help="Gradient clipping threshold")
+    parser.add_argument("--log_interval", type=int, default=100, help="Log interval (steps)")
+    parser.add_argument("--save_interval", type=int, default=100, help="Save interval (steps)")
+    parser.add_argument("--max_seq_len", type=int, default=340, help="Max sequence length in tokens (1 token ~ 1.5-1.7 Chinese chars)")
+    parser.add_argument("--data_path", type=str, default="../dataset/sft_t2t_mini.jsonl", help="Training data path")
+    parser.add_argument('--student_hidden_size', default=768, type=int, help="Student hidden size")
+    parser.add_argument('--student_num_layers', default=8, type=int, help="Student number of layers")
+    parser.add_argument('--teacher_hidden_size', default=768, type=int, help="Teacher hidden size")
+    parser.add_argument('--teacher_num_layers', default=8, type=int, help="Teacher number of layers")
+    parser.add_argument('--student_use_moe', default=0, type=int, choices=[0, 1], help="Student uses MoE (0 = no, 1 = yes)")
+    parser.add_argument('--teacher_use_moe', default=1, type=int, choices=[0, 1], help="Teacher uses MoE (0 = no, 1 = yes)")
+    parser.add_argument('--from_student_weight', default='full_sft', type=str, help="Student initial weight")
+    parser.add_argument('--from_teacher_weight', default='full_sft', type=str, help="Teacher weight")
+    parser.add_argument('--from_resume', default=0, type=int, choices=[0, 1], help="Auto-detect checkpoint and resume (0 = no, 1 = yes)")
+    parser.add_argument('--alpha', default=0.5, type=float, help="CE weight; total loss = alpha*CE + (1-alpha)*KL")
+    parser.add_argument('--temperature', default=1.5, type=float, help="Distillation temperature (1.0-2.0 recommended)")
+    parser.add_argument("--use_wandb", action="store_true", help="Use wandb")
+    parser.add_argument("--wandb_project", type=str, default="MiniLoop-Distillation", help="wandb project name")
+    parser.add_argument("--use_compile", default=0, type=int, choices=[0, 1], help="Use torch.compile (0 = no, 1 = yes)")
     args = parser.parse_args()
 
-    # ========== 1. 初始化环境和随机种子 ==========
+    # ========== 1. init environment and random seed ==========
     local_rank = init_distributed_mode()
     if dist.is_initialized(): args.device = f"cuda:{local_rank}"
     setup_seed(42 + (dist.get_rank() if dist.is_initialized() else 0))
     
-    # ========== 2. 配置目录、模型参数、检查ckp ==========
+    # ========== 2. directories, model config, checkpoint lookup ==========
     os.makedirs(args.save_dir, exist_ok=True)
     lm_config_student = MiniLoopConfig(hidden_size=args.student_hidden_size, num_hidden_layers=args.student_num_layers, use_moe=bool(args.student_use_moe))
     lm_config_teacher = MiniLoopConfig(hidden_size=args.teacher_hidden_size, num_hidden_layers=args.teacher_num_layers, use_moe=bool(args.teacher_use_moe))
     ckp_data = lm_checkpoint(lm_config_student, weight=args.save_weight, save_dir='../checkpoints') if args.from_resume==1 else None
     
-    # ========== 3. 设置混合精度 ==========
+    # ========== 3. mixed precision ==========
     device_type = "cuda" if torch.device(args.device).type == "cuda" else "cpu"
     args.dtype = resolve_dtype(args.dtype, args.device)
     dtype = torch.bfloat16 if args.dtype == "bfloat16" else torch.float16
     autocast_ctx = nullcontext() if device_type == "cpu" else torch.cuda.amp.autocast(dtype=dtype)
     
-    # ========== 4. 配wandb ==========
+    # ========== 4. wandb ==========
     wandb = None
     if args.use_wandb and is_main_process():
         import swanlab as wandb
@@ -196,19 +196,19 @@ if __name__ == "__main__":
         wandb_run_name = f"MiniLoop-Distill-S{args.student_hidden_size}T{args.teacher_hidden_size}-Epoch-{args.epochs}-BS-{args.batch_size}-LR-{args.learning_rate}"
         wandb.init(project=args.wandb_project, name=wandb_run_name, id=wandb_id, resume=resume)
     
-    # ========== 5. 定义学生和教师模型 ==========
+    # ========== 5. student and teacher models ==========
     model, tokenizer = init_model(lm_config_student, args.from_student_weight, device=args.device)
-    Logger(f'学生模型总参数量：{sum(p.numel() for p in model.parameters()) / 1e6:.3f} M')
+    Logger(f'Student params: {sum(p.numel() for p in model.parameters()) / 1e6:.3f} M')
     teacher_model, _ = init_model(lm_config_teacher, args.from_teacher_weight, device=args.device)
     teacher_model.eval()
     teacher_model.requires_grad_(False)
-    Logger(f'教师模型总参数量：{sum(p.numel() for p in teacher_model.parameters()) / 1e6:.3f} M')
+    Logger(f'Teacher params: {sum(p.numel() for p in teacher_model.parameters()) / 1e6:.3f} M')
     train_ds = SFTDataset(args.data_path, tokenizer, max_length=args.max_seq_len)
     train_sampler = DistributedSampler(train_ds) if dist.is_initialized() else None
     scaler = torch.cuda.amp.GradScaler(enabled=(args.dtype == 'float16'))
     optimizer = optim.AdamW(model.parameters(), lr=args.learning_rate)
     
-    # ========== 6. 从ckp恢复状态 ==========
+    # ========== 6. restore from checkpoint ==========
     start_epoch, start_step = 0, 0
     if ckp_data:
         model.load_state_dict(ckp_data['model'])
@@ -217,14 +217,14 @@ if __name__ == "__main__":
         start_epoch = ckp_data['epoch']
         start_step = ckp_data.get('step', 0)
     
-    # ========== 7. 编译和分布式包装 ==========
+    # ========== 7. compile and DDP wrap ==========
     if args.use_compile == 1:
         model = torch.compile(model)
         Logger('torch.compile enabled')
     if dist.is_initialized():
         model = DistributedDataParallel(model, device_ids=[local_rank])
     
-    # ========== 8. 开始训练 ==========
+    # ========== 8. train ==========
     for epoch in range(start_epoch, args.epochs):
         train_sampler and train_sampler.set_epoch(epoch)
         setup_seed(42 + epoch); indices = torch.randperm(len(train_ds)).tolist()
@@ -232,12 +232,12 @@ if __name__ == "__main__":
         batch_sampler = SkipBatchSampler(train_sampler or indices, args.batch_size, skip)
         loader = DataLoader(train_ds, batch_sampler=batch_sampler, num_workers=args.num_workers, pin_memory=True)
         if skip > 0: 
-            Logger(f'Epoch [{epoch + 1}/{args.epochs}]: 跳过前{start_step}个step，从step {start_step + 1}开始')
+            Logger(f'Epoch [{epoch + 1}/{args.epochs}]: skipping the first {start_step} steps, starting at step {start_step + 1}')
             train_epoch(epoch, loader, len(loader) + skip, teacher_model, lm_config_student, start_step, wandb, args.alpha, args.temperature)
         else:
             train_epoch(epoch, loader, len(loader), teacher_model, lm_config_student, 0, wandb, args.alpha, args.temperature)
     
-    # ========== 9. 清理分布进程 ==========
+    # ========== 9. tear down distributed ==========
     if dist.is_initialized():
         dist.barrier()
         dist.destroy_process_group()

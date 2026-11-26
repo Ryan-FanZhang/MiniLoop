@@ -44,8 +44,8 @@ class MiniLoopConfig(PretrainedConfig):
         self.norm_topk_prob = kwargs.get("norm_topk_prob", True)
         self.router_aux_loss_coef = kwargs.get("router_aux_loss_coef", 5e-4)
         ### Loop Transformer configs
-        # num_loops: 把 num_hidden_layers 层作为一个共享块重复执行的次数（1 = 普通 Transformer）
-        # loop_inject: 每次循环（第 2 次起）把原始 token embedding 重新注入隐藏状态
+        # num_loops: how many times the shared block of num_hidden_layers layers is executed (1 = plain Transformer)
+        # loop_inject: from the 2nd loop on, re-inject the original token embeddings into the hidden state
         self.num_loops = kwargs.get("num_loops", 1)
         self.loop_inject = kwargs.get("loop_inject", True)
 
@@ -213,7 +213,7 @@ class MiniLoopModel(nn.Module):
         self.layers = nn.ModuleList([MiniLoopBlock(l, config) for l in range(self.num_hidden_layers)])
         self.num_loops = getattr(config, "num_loops", 1)
         self.loop_inject = getattr(config, "loop_inject", True)
-        # 循环步编码：让共享的层知道当前处于第几次循环（num_loops=1 时不创建，保持与原结构权重兼容）
+        # loop-step embedding tells the shared layers which iteration they are in (not created when num_loops=1, keeping plain-model weights compatible)
         self.loop_embed = nn.Embedding(self.num_loops, config.hidden_size) if self.num_loops > 1 else None
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         freqs_cos, freqs_sin = precompute_freqs_cis(dim=config.head_dim, end=config.max_position_embeddings, rope_base=config.rope_theta, rope_scaling=config.rope_scaling)
@@ -223,7 +223,7 @@ class MiniLoopModel(nn.Module):
     def forward(self, input_ids, attention_mask=None, past_key_values=None, use_cache=False, **kwargs):
         batch_size, seq_length = input_ids.shape
         if hasattr(past_key_values, 'layers'): past_key_values = None
-        # 每个 (循环步, 层) 组合各自有一份 KV cache
+        # one KV cache entry per (loop step, layer) pair
         past_key_values = past_key_values or [None] * (len(self.layers) * self.num_loops)
         start_pos = past_key_values[0][0].shape[1] if past_key_values[0] is not None else 0
         hidden_states = self.dropout(self.embed_tokens(input_ids))
